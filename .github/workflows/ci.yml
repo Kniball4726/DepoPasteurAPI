@@ -1,0 +1,78 @@
+name: CI — SDD Quality, Tests & Build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-spec:
+    name: Spec Lint, Typecheck, ESLint & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run spec:lint
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+
+  unit-and-contract-tests:
+    name: Unit & Contract Tests
+    runs-on: ubuntu-latest
+    needs: quality-and-spec
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  integration-tests:
+    name: MongoDB Integration Tests
+    runs-on: ubuntu-latest
+    needs: quality-and-spec
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run MongoDB integration tests
+        env:
+          NODE_ENV: test
+          TEST_DB_URI_MONGO: mongodb://127.0.0.1:27017/depopasteur_ci_test
+        run: npm run test:integration
+
+  security-audit:
+    name: Production Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm audit --omit=dev --audit-level=high

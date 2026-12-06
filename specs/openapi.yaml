@@ -1,0 +1,1321 @@
+openapi: 3.1.0
+info:
+  title: DepoPasteurAPI
+  version: 2.0.0
+  description: >-
+    API REST para la gestión y seguimiento de pedidos del depósito de Web Supplements (Pasteur 731).
+    Contrato formal Spec-Driven Development (SDD).
+  license:
+    name: MIT
+    identifier: MIT
+
+servers:
+  - url: '{baseUrl}'
+    description: URL base de la API (configurable por entorno)
+    variables:
+      baseUrl:
+        default: https://api.depopasteur.internal
+
+tags:
+  - name: Health
+    description: Estado del servicio
+  - name: Auth
+    description: Autenticación JWT
+  - name: Users
+    description: Perfil propio y gestión de usuarios/operarios
+  - name: Pedidos
+    description: Gestión de pedidos del depósito
+  - name: Storages
+    description: Carga y administración de archivos adjuntos
+  - name: Logs
+    description: Auditoría inmutable de acciones (solo admin)
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Verifica el estado operativo del servicio
+      security: []
+      responses:
+        '200':
+          description: Servicio operativo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [status, timestamp]
+                    properties:
+                      status:
+                        type: string
+                        enum: [ok]
+                      timestamp:
+                        type: string
+                        format: date-time
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+
+  /ready:
+    get:
+      tags: [Health]
+      operationId: getReadiness
+      summary: Verifica si la API y su conexión a MongoDB están listas para recibir tráfico
+      security: []
+      responses:
+        '200':
+          description: Servicio listo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [status, database]
+                    properties:
+                      status:
+                        type: string
+                        enum: [ready]
+                      database:
+                        type: string
+                        enum: [connected]
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+        '503':
+          description: Base de datos no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginUser
+      summary: Inicia sesión con email y contraseña
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Inicio de sesión exitoso
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+
+  /api/v1/auth/logout-all:
+    post:
+      tags: [Auth]
+      operationId: logoutAllSessions
+      summary: Revoca todos los tokens JWT activos del usuario autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Sesiones revocadas correctamente
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [revoked]
+                    properties:
+                      revoked:
+                        type: boolean
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/v1/users/me:
+    get:
+      tags: [Users]
+      operationId: getMyProfile
+      summary: Obtiene el perfil del usuario autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Perfil del usuario autenticado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+    patch:
+      tags: [Users]
+      operationId: updateMyProfile
+      summary: Actualiza username o imagen del perfil propio
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMyProfileRequest'
+      responses:
+        '200':
+          description: Perfil actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/v1/users/me/password:
+    patch:
+      tags: [Users]
+      operationId: changeMyPassword
+      summary: Cambia la contraseña del usuario autenticado
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '200':
+          description: Contraseña actualizada correctamente
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [updated]
+                    properties:
+                      updated:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/v1/users:
+    post:
+      tags: [Users]
+      operationId: createUser
+      summary: Crea un usuario u operario (solo admin)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: Usuario creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: Lista usuarios activos con paginación (solo admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: role
+          in: query
+          description: Filtrar por rol
+          schema:
+            $ref: '#/components/schemas/UserRole'
+      responses:
+        '200':
+          description: Lista paginada de usuarios
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/v1/users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ObjectIdParam'
+    get:
+      tags: [Users]
+      operationId: getUserById
+      summary: Obtiene un usuario por ID (solo admin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Usuario encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    patch:
+      tags: [Users]
+      operationId: updateUserById
+      summary: Actualiza datos de un usuario (solo admin)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminUpdateUserRequest'
+      responses:
+        '200':
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+    delete:
+      tags: [Users]
+      operationId: deleteUserById
+      summary: Elimina lógicamente un usuario (solo admin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Usuario eliminado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/v1/users/{id}/role:
+    parameters:
+      - $ref: '#/components/parameters/ObjectIdParam'
+    patch:
+      tags: [Users]
+      operationId: updateUserRole
+      summary: Cambia el rol de un usuario entre operario y admin (solo admin)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRoleRequest'
+      responses:
+        '200':
+          description: Rol actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/v1/users/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/ObjectIdParam'
+    patch:
+      tags: [Users]
+      operationId: updateUserStatus
+      summary: Suspende o reactiva una cuenta de usuario (solo admin)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserStatusRequest'
+      responses:
+        '200':
+          description: Estado actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/v1/users/{id}/revoke-sessions:
+    parameters:
+      - $ref: '#/components/parameters/ObjectIdParam'
+    post:
+      tags: [Users]
+      operationId: revokeUserSessions
+      summary: Invalida todos los JWT activos de un usuario (solo admin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Sesiones revocadas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [id, revoked]
+                    properties:
+                      id:
+                        type: string
+                      revoked:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/pedidos:
+    post:
+      tags: [Pedidos]
+      operationId: createPedido
+      summary: Crea un nuevo pedido (operario y admin)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePedidoRequest'
+      responses:
+        '201':
+          description: Pedido creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PedidoEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+    get:
+      tags: [Pedidos]
+      operationId: listPedidos
+      summary: Lista pedidos con filtros y paginación (operario y admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: estado
+          in: query
+          description: Filtrar por estado
+          schema:
+            $ref: '#/components/schemas/PedidoEstado'
+        - name: logistica
+          in: query
+          description: Filtrar por logística (búsqueda parcial)
+          schema:
+            type: string
+        - name: cliente
+          in: query
+          description: Filtrar por cliente (búsqueda parcial)
+          schema:
+            type: string
+        - name: nota_pedido
+          in: query
+          description: Filtrar por nota de pedido exacta
+          schema:
+            type: integer
+            minimum: 1
+        - name: num_pedido
+          in: query
+          description: Filtrar por número de pedido exacto
+          schema:
+            type: integer
+            minimum: 1
+        - name: sortBy
+          in: query
+          description: Campo de ordenamiento
+          schema:
+            type: string
+            enum: [createdAt, nota_pedido, bultos, estado]
+            default: createdAt
+        - name: sortOrder
+          in: query
+          description: Dirección de ordenamiento
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Lista paginada de pedidos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Pedido'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/v1/pedidos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ObjectIdParam'
+    get:
+      tags: [Pedidos]
+      operationId: getPedidoById
+      summary: Obtiene el detalle de un pedido por ID (operario y admin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Pedido encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PedidoEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    patch:
+      tags: [Pedidos]
+      operationId: updatePedidoById
+      summary: Actualiza datos o estado de un pedido (operario y admin)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePedidoRequest'
+      responses:
+        '200':
+          description: Pedido actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PedidoEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntityError'
+    delete:
+      tags: [Pedidos]
+      operationId: deletePedidoById
+      summary: Elimina lógicamente un pedido (solo admin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Pedido eliminado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/storages:
+    post:
+      tags: [Storages]
+      operationId: uploadStorageFile
+      summary: Sube un archivo adjunto (operario y admin)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Archivo subido correctamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLargeError'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaTypeError'
+    get:
+      tags: [Storages]
+      operationId: listStorages
+      summary: Lista archivos subidos con paginación (operario y admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Lista paginada de archivos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StorageItem'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /api/v1/storages/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ObjectIdParam'
+    get:
+      tags: [Storages]
+      operationId: getStorageById
+      summary: Obtiene metadata de un archivo por ID (operario y admin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Archivo encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    delete:
+      tags: [Storages]
+      operationId: deleteStorageById
+      summary: Elimina un archivo no referenciado por pedidos activos (solo admin)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Archivo eliminado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteEnvelope'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/v1/storages/{id}/download:
+    parameters:
+      - $ref: '#/components/parameters/ObjectIdParam'
+    get:
+      tags: [Storages]
+      operationId: downloadStorageFile
+      summary: Descarga el archivo binario de forma autenticada
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Contenido binario del archivo
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/storages/{id}/url:
+    parameters:
+      - $ref: '#/components/parameters/ObjectIdParam'
+    get:
+      tags: [Storages]
+      operationId: getStorageAccessUrl
+      summary: Obtiene una URL de acceso temporal (prefirmada en S3/R2 o ruta autenticada en local)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: URL de descarga generada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [url, expiresInSeconds]
+                    properties:
+                      url:
+                        type: string
+                      expiresInSeconds:
+                        type: integer
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/logs:
+    get:
+      tags: [Logs]
+      operationId: listAuditLogs
+      summary: Lista eventos de auditoría (solo admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: module
+          in: query
+          description: Filtrar por módulo
+          schema:
+            type: string
+            enum: [auth, users, pedidos, storages]
+        - name: action
+          in: query
+          description: Filtrar por acción exacta
+          schema:
+            type: string
+        - name: userId
+          in: query
+          description: Filtrar por ID de usuario
+          schema:
+            type: string
+            pattern: '^[a-fA-F0-9]{24}$'
+      responses:
+        '200':
+          description: Lista paginada de eventos de auditoría
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditLog'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ObjectIdParam:
+      name: id
+      in: path
+      required: true
+      description: Identificador MongoDB ObjectId (24 caracteres hexadecimales)
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}$'
+    PageParam:
+      name: page
+      in: query
+      description: Número de página (base 1)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitParam:
+      name: limit
+      in: query
+      description: Cantidad de elementos por página
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  responses:
+    ValidationError:
+      description: Error de validación de entrada
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UnauthorizedError:
+      description: No autenticado o credenciales/token inválidos
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ForbiddenError:
+      description: Sin permisos suficientes para esta operación
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFoundError:
+      description: Recurso no encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ConflictError:
+      description: Conflicto con el estado actual o unicidad
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    PayloadTooLargeError:
+      description: Archivo excede el tamaño máximo permitido
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UnsupportedMediaTypeError:
+      description: Tipo MIME no soportado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UnprocessableEntityError:
+      description: Regla de negocio violada (ej. transición de estado inválida)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    TooManyRequestsError:
+      description: Límite de solicitudes excedido
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    UserRole:
+      type: string
+      enum: [operario, admin]
+
+    PedidoEstado:
+      type: string
+      enum: [pendiente, en_preparacion, despachado, entregado, cancelado]
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer
+        totalPages:
+          type: integer
+
+    ErrorDetail:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            requestId:
+              type: string
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ErrorDetail'
+
+    DeleteEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, deleted]
+          properties:
+            id:
+              type: string
+            deleted:
+              type: boolean
+
+    User:
+      type: object
+      required: [id, username, dni, email, role, isActive, imagen, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+        dni:
+          type: integer
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/UserRole'
+        isActive:
+          type: boolean
+        imagen:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    UserEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/User'
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+
+    LoginResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token:
+          type: string
+        user:
+          $ref: '#/components/schemas/User'
+
+    CreateUserRequest:
+      type: object
+      required: [username, dni, email, password]
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          minLength: 2
+          maxLength: 60
+        dni:
+          type: integer
+          minimum: 1
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+        role:
+          $ref: '#/components/schemas/UserRole'
+        imagen:
+          type: string
+          format: uri
+
+    UpdateMyProfileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          minLength: 2
+          maxLength: 60
+        imagen:
+          type: string
+          format: uri
+
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      additionalProperties: false
+      properties:
+        currentPassword:
+          type: string
+          minLength: 8
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 72
+
+    AdminUpdateUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          minLength: 2
+          maxLength: 60
+        dni:
+          type: integer
+          minimum: 1
+        email:
+          type: string
+          format: email
+        imagen:
+          type: string
+          format: uri
+
+    UpdateUserRoleRequest:
+      type: object
+      required: [role]
+      additionalProperties: false
+      properties:
+        role:
+          $ref: '#/components/schemas/UserRole'
+
+    UpdateUserStatusRequest:
+      type: object
+      required: [isActive]
+      additionalProperties: false
+      properties:
+        isActive:
+          type: boolean
+
+    Pedido:
+      type: object
+      required:
+        - id
+        - nota_pedido
+        - num_pedido
+        - cliente
+        - bultos
+        - logistica
+        - estado
+        - createdBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        nota_pedido:
+          type: integer
+        num_pedido:
+          type: integer
+        cliente:
+          type: string
+        bultos:
+          type: integer
+        logistica:
+          type: string
+        estado:
+          $ref: '#/components/schemas/PedidoEstado'
+        createdBy:
+          type: string
+        updatedBy:
+          type: [string, 'null']
+        nota:
+          type: [string, 'null']
+        archivo:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PedidoEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Pedido'
+
+    CreatePedidoRequest:
+      type: object
+      required: [nota_pedido, num_pedido, cliente, bultos, logistica]
+      additionalProperties: false
+      properties:
+        nota_pedido:
+          type: integer
+          minimum: 1
+        num_pedido:
+          type: integer
+          minimum: 1
+        cliente:
+          type: string
+          minLength: 1
+          maxLength: 150
+        bultos:
+          type: integer
+          minimum: 1
+        logistica:
+          type: string
+          minLength: 1
+          maxLength: 100
+        estado:
+          $ref: '#/components/schemas/PedidoEstado'
+        nota:
+          type: string
+          maxLength: 500
+        archivo:
+          type: string
+          pattern: '^[a-fA-F0-9]{24}$'
+
+    UpdatePedidoRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        nota_pedido:
+          type: integer
+          minimum: 1
+        num_pedido:
+          type: integer
+          minimum: 1
+        cliente:
+          type: string
+          minLength: 1
+          maxLength: 150
+        bultos:
+          type: integer
+          minimum: 1
+        logistica:
+          type: string
+          minLength: 1
+          maxLength: 100
+        estado:
+          $ref: '#/components/schemas/PedidoEstado'
+        nota:
+          type: [string, 'null']
+          maxLength: 500
+        archivo:
+          type: [string, 'null']
+          pattern: '^[a-fA-F0-9]{24}$'
+
+    StorageItem:
+      type: object
+      required:
+        - id
+        - filename
+        - storageKey
+        - provider
+        - originalName
+        - mimeType
+        - size
+        - url
+        - uploadedBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        filename:
+          type: string
+        storageKey:
+          type: string
+        provider:
+          type: string
+          enum: [local, s3]
+        originalName:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: integer
+        url:
+          type: string
+        uploadedBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    StorageEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/StorageItem'
+
+    AuditLog:
+      type: object
+      required: [id, username, action, module, createdAt]
+      properties:
+        id:
+          type: string
+        userId:
+          type: [string, 'null']
+        username:
+          type: string
+        action:
+          type: string
+        module:
+          type: string
+          enum: [auth, users, pedidos, storages]
+        resourceId:
+          type: [string, 'null']
+        metadata:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
